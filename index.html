@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>玻色–愛因斯坦凝聚 BEC — Gross–Pitaevskii 基態求解器</title>
+<style>
+:root{--bg:#0b1020;--card:#151c33;--card2:#1b2442;--ink:#e8ecf8;--mut:#9aa7c7;--acc:#ffb454;--acc2:#5fd4ff;--acc3:#ff7ab6;--line:#2a3560}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#24306b 0,var(--bg) 55%);color:var(--ink);line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:clamp(1.5rem,4.5vw,2.3rem);margin:.2em 0 .1em}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);margin:.2em 0 1em}.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:860px){.grid{grid-template-columns:320px 1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+canvas{width:100%;height:auto;display:block;background:#0a0f22;border-radius:10px;border:1px solid var(--line)}
+label{display:block;margin:14px 0 4px;font-weight:600}label span{float:right;color:var(--acc);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+button{background:#26315e;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:.95rem}
+button:hover{background:#31407a}button.primary{background:var(--acc);color:#231600;border-color:transparent;font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+.stat{background:#0d1430;border:1px solid var(--line);border-radius:10px;padding:10px}.stat b{display:block;font-size:1.15rem;color:var(--acc2);font-variant-numeric:tabular-nums}.stat small{color:var(--mut)}
+.legend{font-size:.9rem;color:var(--mut);margin-top:8px}.sw{display:inline-block;width:22px;height:3px;vertical-align:middle;margin:0 4px 2px 10px}
+.eq{font-family:Georgia,serif;background:#0d1430;border:1px solid var(--line);border-radius:10px;padding:10px 14px;overflow-x:auto;white-space:nowrap}
+footer{color:var(--mut);font-size:.85rem;border-top:1px solid var(--line);margin-top:22px;padding-top:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>玻色–愛因斯坦凝聚<span class="en">BOSE–EINSTEIN CONDENSATE · GROSS–PITAEVSKII GROUND STATE</span></h1>
+<p class="sub">以<b>虛時間分步傅立葉法</b>（imaginary-time split-step Fourier）求解一維諧振阱中排斥交互作用玻色氣體的基態，並與 Thomas–Fermi 近似比較。單位：ℏ = m = 1，波函數歸一化 ∫|ψ|²dx = 1。</p>
+<div class="grid">
+<section class="card">
+<h2>控制</h2>
+<label>交互作用強度 g <span id="gVal"></span></label>
+<input id="g" type="range" min="0" max="120" step="1" value="30">
+<label>阱頻率 ω <span id="wVal"></span></label>
+<input id="omega" type="range" min="0.4" max="2" step="0.05" value="1">
+<label>虛時間步數 <span id="stepsVal"></span></label>
+<input id="steps" type="range" min="500" max="6000" step="250" value="3000">
+<div class="btns">
+<button class="primary" id="run">▶ 求解基態</button>
+<button data-preset="ideal">理想氣體 g=0</button>
+<button data-preset="weak">弱交互 g=5</button>
+<button data-preset="tf">Thomas–Fermi g=90</button>
+</div>
+<p class="eq">−½ψ″ + ½ω²x²ψ + g|ψ|²ψ = μψ</p>
+<p>每一步：半步勢能＋非線性相位 → FFT → 動能衰減 e<sup>−k²Δτ/2</sup> → IFFT → 半步勢能 → 重新歸一化。虛時間演化會把激發態指數壓低，只留下基態。</p>
+<p><b>Thomas–Fermi 近似</b>（教學模型／近似）：忽略動能，n<sub>TF</sub>(x)=max(μ<sub>TF</sub>−½ω²x²,0)/g，μ<sub>TF</sub>=(3gω/(4√2))<sup>2/3</sup>。g 越大，數值解越貼近拋物線密度。</p>
+</section>
+<section class="card">
+<canvas id="plot" width="720" height="420"></canvas>
+<div class="legend">密度 |ψ(x)|²<span class="sw" style="background:#ffb454"></span>數值基態<span class="sw" style="background:#5fd4ff"></span>Thomas–Fermi（近似）<span class="sw" style="background:#ff7ab6"></span>阱勢（縮放示意）</div>
+<canvas id="ehist" width="720" height="150" style="margin-top:12px"></canvas>
+<div class="legend">虛時間演化中的能量 E(τ)（應單調下降並收斂）</div>
+<div class="stats">
+<div class="stat"><small>化學勢 μ</small><b id="sMu">—</b></div>
+<div class="stat"><small>μ<sub>TF</sub>（近似）</small><b id="sMuTF">—</b></div>
+<div class="stat"><small>每粒子能量 E</small><b id="sE">—</b></div>
+<div class="stat"><small>峰值密度 n(0)</small><b id="sPeak">—</b></div>
+<div class="stat"><small>均方根寬度 √⟨x²⟩</small><b id="sRms">—</b></div>
+<div class="stat"><small>歸一化 ∫|ψ|²dx</small><b id="sNorm">—</b></div>
+</div>
+</section>
+</div>
+<footer>免責聲明：本頁為非營利教育用途之教學模型／示意模擬。一維平均場 Gross–Pitaevskii 方程忽略量子漲落、有限溫度熱雲與三維效應；Thomas–Fermi 曲線為近似，數值結果受網格（N=128）與虛時間步長影響，不應作為實驗設計依據。</footer>
+</div>
+<script>
+'use strict';
+/* ---------- FFT (iterative radix-2, in-place, complex arrays re/im) ---------- */
+function fft(re, im, invert) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (invert ? 2 : -2) * Math.PI / len;
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cwr = 1, cwi = 0;
+      for (let j = 0; j < len / 2; j++) {
+        const ur = re[i + j], ui = im[i + j];
+        const vr = re[i + j + len / 2] * cwr - im[i + j + len / 2] * cwi;
+        const vi = re[i + j + len / 2] * cwi + im[i + j + len / 2] * cwr;
+        re[i + j] = ur + vr; im[i + j] = ui + vi;
+        re[i + j + len / 2] = ur - vr; im[i + j + len / 2] = ui - vi;
+        const nwr = cwr * wr - cwi * wi; cwi = cwr * wi + cwi * wr; cwr = nwr;
+      }
+    }
+  }
+  if (invert) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+/* ---------- Physics ---------- */
+function thomasFermi(g, omega) {
+  omega = omega == null ? 1 : omega;
+  if (g <= 0) return { mu: omega / 2, radius: 0, peak: 0, rms: 1 / Math.sqrt(2 * omega) };
+  const mu = Math.pow(3 * g * omega / (4 * Math.SQRT2), 2 / 3);
+  const radius = Math.sqrt(2 * mu) / omega;
+  return { mu, radius, peak: mu / g, rms: Math.sqrt(2 * mu / (5 * omega * omega)) };
+}
+function tfDensity(x, g, omega) {
+  if (g <= 0) return 0;
+  const tf = thomasFermi(g, omega);
+  return Math.max(tf.mu - 0.5 * omega * omega * x * x, 0) / g;
+}
+function solveGroundState(opts) {
+  opts = opts || {};
+  const g = opts.g != null ? opts.g : 30;
+  const omega = opts.omega != null ? opts.omega : 1;
+  const N = opts.N || 128, L = opts.L || 24, dt = opts.dt || 0.01;
+  const steps = opts.steps || 3000;
+  const dx = L / N, x = new Float64Array(N), V = new Float64Array(N);
+  for (let i = 0; i < N; i++) { x[i] = -L / 2 + i * dx; V[i] = 0.5 * omega * omega * x[i] * x[i]; }
+  const kfac = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const k = 2 * Math.PI / L * (i <= N / 2 ? i : i - N);
+    kfac[i] = Math.exp(-dt * k * k / 2);
+  }
+  // initial guess: harmonic-oscillator ground state (real, positive)
+  const re = new Float64Array(N), im = new Float64Array(N);
+  const a = Math.pow(omega / Math.PI, 0.25);
+  for (let i = 0; i < N; i++) re[i] = a * Math.exp(-omega * x[i] * x[i] / 2);
+  const normalize = () => {
+    let s = 0; for (let i = 0; i < N; i++) s += (re[i] * re[i] + im[i] * im[i]) * dx;
+    const f = 1 / Math.sqrt(s);
+    for (let i = 0; i < N; i++) { re[i] *= f; im[i] *= f; }
+    return s;
+  };
+  normalize();
+  const energyOf = () => {
+    // kinetic via spectral derivative: 1/2 ∫|psi'|^2 = 1/2 sum k^2 |psi_k|^2 dx / N ... use Parseval
+    const fr = Float64Array.from(re), fi = Float64Array.from(im);
+    fft(fr, fi, false);
+    let kin = 0;
+    for (let i = 0; i < N; i++) {
+      const k = 2 * Math.PI / L * (i <= N / 2 ? i : i - N);
+      kin += 0.5 * k * k * (fr[i] * fr[i] + fi[i] * fi[i]);
+    }
+    kin *= dx / N;
+    let pot = 0, inter = 0, n2 = 0;
+    for (let i = 0; i < N; i++) {
+      const n = re[i] * re[i] + im[i] * im[i];
+      pot += V[i] * n * dx; inter += 0.5 * g * n * n * dx; n2 += n * n * dx;
+    }
+    return { E: kin + pot + inter, kin, pot, inter, mu: kin + pot + 2 * inter, intN2: n2 };
+  };
+  const history = [];
+  const halfStep = () => {
+    for (let i = 0; i < N; i++) {
+      const n = re[i] * re[i] + im[i] * im[i];
+      const f = Math.exp(-dt / 2 * (V[i] + g * n));
+      re[i] *= f; im[i] *= f;
+    }
+  };
+  for (let s = 0; s < steps; s++) {
+    halfStep();
+    fft(re, im, false);
+    for (let i = 0; i < N; i++) { re[i] *= kfac[i]; im[i] *= kfac[i]; }
+    fft(re, im, true);
+    halfStep();
+    normalize();
+    if (s % 100 === 0 || s === steps - 1) history.push({ tau: (s + 1) * dt, E: energyOf().E });
+  }
+  const density = new Float64Array(N);
+  let norm = 0, x2 = 0, peak = 0;
+  for (let i = 0; i < N; i++) {
+    density[i] = re[i] * re[i] + im[i] * im[i];
+    norm += density[i] * dx; x2 += x[i] * x[i] * density[i] * dx;
+    if (density[i] > peak) peak = density[i];
+  }
+  const en = energyOf();
+  return { x, psiRe: re, psiIm: im, density, dx, g, omega, N, L, dt, steps,
+           norm, rms: Math.sqrt(x2), peak, E: en.E, mu: en.mu,
+           kin: en.kin, pot: en.pot, inter: en.inter, history,
+           tf: thomasFermi(g, omega) };
+}
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+const state = { result: null };
+function fmt(v, d) { return v == null || !isFinite(v) ? '—' : v.toFixed(d == null ? 4 : d); }
+function draw() {
+  const r = state.result; if (!r) return;
+  const c = $('plot'), ctx = c && c.getContext ? c.getContext('2d') : null;
+  if (ctx) {
+    const W = c.width, H = c.height, pad = 44;
+    ctx.clearRect(0, 0, W, H);
+    const xmax = Math.max(4, r.tf.radius * 1.25, r.rms * 3.2);
+    let ymax = r.peak * 1.18;
+    const X = v => pad + (v + xmax) / (2 * xmax) * (W - 2 * pad);
+    const Y = v => H - pad - v / ymax * (H - 2 * pad);
+    ctx.strokeStyle = '#2a3560'; ctx.fillStyle = '#9aa7c7'; ctx.font = '13px system-ui';
+    ctx.beginPath(); ctx.moveTo(pad, Y(0)); ctx.lineTo(W - pad, Y(0)); ctx.stroke();
+    for (let xv = -Math.floor(xmax); xv <= xmax; xv += 2) { ctx.fillText(String(xv), X(xv) - 4, H - pad + 18); }
+    ctx.fillText('x（振子長度）', W / 2 - 40, H - 8); ctx.fillText('n(x)', 8, pad - 12);
+    // trap potential (scaled, 示意)
+    ctx.strokeStyle = '#ff7ab6'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let px = pad; px <= W - pad; px += 3) {
+      const xv = (px - pad) / (W - 2 * pad) * 2 * xmax - xmax;
+      const vv = 0.5 * r.omega * r.omega * xv * xv;
+      const yv = Y(Math.min(vv / (r.mu || 1) * ymax * 0.85, ymax));
+      px === pad ? ctx.moveTo(px, yv) : ctx.lineTo(px, yv);
+    } ctx.stroke();
+    // TF
+    if (r.g > 0) {
+      ctx.strokeStyle = '#5fd4ff'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < r.N; i++) {
+        if (Math.abs(r.x[i]) > xmax) continue;
+        const px = X(r.x[i]), py = Y(tfDensity(r.x[i], r.g, r.omega));
+        started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+      } ctx.stroke(); ctx.setLineDash([]);
+    }
+    // density
+    ctx.strokeStyle = '#ffb454'; ctx.lineWidth = 2.5; ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < r.N; i++) {
+      if (Math.abs(r.x[i]) > xmax) continue;
+      const px = X(r.x[i]), py = Y(r.density[i]);
+      started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+    } ctx.stroke();
+    ctx.lineTo(X(xmax), Y(0)); ctx.lineTo(X(-xmax), Y(0)); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,180,84,.16)'; ctx.fill();
+  }
+  const c2 = $('ehist'), ctx2 = c2 && c2.getContext ? c2.getContext('2d') : null;
+  if (ctx2 && r.history.length > 1) {
+    const W = c2.width, H = c2.height, pad = 44;
+    ctx2.clearRect(0, 0, W, H);
+    const es = r.history.map(h => h.E), emin = Math.min(...es), emax = Math.max(...es);
+    const span = (emax - emin) || 1;
+    ctx2.strokeStyle = '#5fd4ff'; ctx2.lineWidth = 2; ctx2.beginPath();
+    r.history.forEach((h, i) => {
+      const px = pad + i / (r.history.length - 1) * (W - 2 * pad);
+      const py = 14 + (emax - h.E) / span * (H - 44);
+      i ? ctx2.lineTo(px, py) : ctx2.moveTo(px, py);
+    }); ctx2.stroke();
+    ctx2.fillStyle = '#9aa7c7'; ctx2.font = '13px system-ui';
+    ctx2.fillText('E(τ): ' + fmt(emax, 3) + ' → ' + fmt(emin, 4), pad, H - 10);
+  }
+  $('sMu').textContent = fmt(r.mu); $('sMuTF').textContent = r.g > 0 ? fmt(r.tf.mu) : '—（g=0）';
+  $('sE').textContent = fmt(r.E); $('sPeak').textContent = fmt(r.peak);
+  $('sRms').textContent = fmt(r.rms); $('sNorm').textContent = fmt(r.norm, 6);
+}
+function labels() {
+  $('gVal').textContent = $('g').value; $('wVal').textContent = (+$('omega').value).toFixed(2);
+  $('stepsVal').textContent = $('steps').value;
+}
+function run() {
+  labels();
+  state.result = solveGroundState({ g: +$('g').value, omega: +$('omega').value, steps: +$('steps').value });
+  draw();
+}
+['g', 'omega', 'steps'].forEach(id => $(id).addEventListener('input', labels));
+$('run').addEventListener('click', run);
+document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+  const p = b.getAttribute('data-preset');
+  $('g').value = p === 'ideal' ? 0 : p === 'weak' ? 5 : 90;
+  run();
+}));
+run();
+window.__app = { fft, thomasFermi, tfDensity, solveGroundState, state };
+</script>
+</body>
+</html>
